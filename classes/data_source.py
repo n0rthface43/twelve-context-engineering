@@ -67,16 +67,25 @@ class Stats(Data):
         self.metrics = []
         self.negative_metrics = []
 
-    def get_metric_zscores(self, df):
+    def get_metric_zscores(self, df: pd.DataFrame) -> pd.DataFrame:
+        """
+        Calculate z-scores for each metric column in df.
 
+        Returns a dataframe with columns named <metric>_Z.
+        If a metric is in negative_metrics, its z-score is multiplied by -1
+        so that "higher is better" in the normalized space.
+        """
         df_z = df.apply(zscore, nan_policy="omit")
 
-        # Rename every column to include "Z" at the end
+        # Rename every column to include "_Z" at the end
         df_z.columns = [f"{col}_Z" for col in df_z.columns]
 
-        # Here we get opposite value of metrics if their weight is negative
+        # Flip sign for negative metrics (on the Z columns)
         for metric in set(self.negative_metrics).intersection(self.metrics):
-            df_z[metric] = df_z[metric] * -1
+            z_col = f"{metric}_Z"
+            if z_col in df_z.columns:
+                df_z[z_col] = df_z[z_col] * -1
+
         return df_z
 
     def get_ranks(self, df):
@@ -99,10 +108,13 @@ class Stats(Data):
         self.negative_metrics = negative_metrics
 
         df = self.df
-        # Add zscores, rankings and qualities
         df_metric_zscores = self.get_metric_zscores(df[metrics])
-        # Here we want to use df_metric_zscores to get the ranks and pct_ranks due to negative metrics
-        df_metric_ranks = self.get_ranks(df[metrics])
+
+        # Create a temp df with original metric names but values from the flipped z-scores
+        df_z_for_ranking = df_metric_zscores.copy()
+        df_z_for_ranking.columns = [c.replace("_Z", "") for c in df_z_for_ranking.columns]
+
+        df_metric_ranks = self.get_ranks(df_z_for_ranking)
 
         # Add ranks and pct_ranks as new columns
         self.df = pd.concat([df, df_metric_zscores, df_metric_ranks], axis=1)
@@ -576,3 +588,202 @@ class PersonStat(Stats):
         ser_metrics = self.df.squeeze()
 
         return self.data_point_class(id=id, name=name, ser_metrics=ser_metrics)
+
+class TeamStats(Stats):
+    """
+    Loads and processes build-up metrics for teams from a CSV.
+    One row per team for the tournament.
+    """
+
+    data_point_class = data_point.Team
+
+    def __init__(self, csv_path="data/build_up/teams.csv", minimal_minutes=0):
+        self.csv_path = csv_path
+        self.minimal_minutes = minimal_minutes
+        super().__init__()
+
+    def get_raw_data(self) -> pd.DataFrame:
+        df = pd.read_csv(self.csv_path, encoding="utf-8")
+        return df
+
+    def process_data(self, df_raw: pd.DataFrame) -> pd.DataFrame:
+        # Basic validation
+        required_cols = {"team", "total_minutes"}
+        missing = required_cols - set(df_raw.columns)
+        if missing:
+            raise ValueError(f"Missing required columns: {missing}")
+
+        df = df_raw.copy()
+        df = df.replace({-1: np.nan})
+
+        # Filter by minutes if you want
+        if self.minimal_minutes > 0:
+            df = df[df["total_minutes"] >= self.minimal_minutes]
+
+        if len(df) < 5:
+            raise Exception("Not enough teams to plot / rank.")
+
+        return df
+
+    '''def to_data_point(self) -> data_point.Team:
+        """
+        Converts the currently selected single-row df into a Team data point.
+        Assumes self.df has been filtered to exactly one team row.
+        """
+        if len(self.df) != 1:
+            raise ValueError("TeamStats.to_data_point expects self.df filtered to one row.")
+
+        # Keep original index as id
+        id_val = self.df.index[0]
+
+        # Reset index for safe access
+        df = self.df.reset_index(drop=True)
+
+        name = df.loc[0, "team"]
+        minutes_played = df.loc[0, "total_minutes"]
+
+        # Drop identifiers from metrics series
+        df_metrics = df.drop(columns=["team", "total_minutes"], errors="ignore")
+
+        ser_metrics = df_metrics.squeeze()
+
+        return self.data_point_class(
+            id=id_val,
+            name=name,
+            minutes_played=minutes_played,
+            ser_metrics=ser_metrics,
+            relevant_metrics=self.metrics,
+        )
+        
+    def to_data_point_by_team(self, team_name: str) -> data_point.Team:
+        df_one = self.df[self.df["team"] == team_name].copy()
+        if df_one.empty:
+            raise ValueError(f"Team '{team_name}' not found in dataset.")
+
+        # Lag datapoint basert på df_one (samme logikk som to_data_point)
+        id = df_one.index[0]
+        df_one.reset_index(drop=True, inplace=True)
+
+        name = df_one["team"][0]
+        df_one = df_one.drop(columns=["team"])
+
+        ser_metrics = df_one.squeeze()
+
+        return self.data_point_class(
+            id=id,
+            name=name,
+            ser_metrics=ser_metrics,
+            relevant_metrics=self.metrics,
+        )'''
+class TeamStats(Stats):
+    """
+    Loads and processes team-level metrics from a CSV.
+    Supports multiple team datasets as long as they contain a 'team' column.
+
+    Optional:
+    - 'total_minutes' can be present and will be used as minutes_played.
+    """
+
+    data_point_class = data_point.Team
+
+    def __init__(self, csv_path="data/build_up/teams.csv", minimal_minutes=0):
+        self.csv_path = csv_path
+        self.minimal_minutes = minimal_minutes
+        super().__init__()
+
+    def get_raw_data(self) -> pd.DataFrame:
+        """
+        Load raw team-level data from CSV.
+        """
+        return pd.read_csv(self.csv_path, encoding="utf-8")
+
+    def process_data(self, df_raw: pd.DataFrame) -> pd.DataFrame:
+        """
+        Validate and clean the team dataframe.
+
+        Required:
+        - team
+
+        Optional:
+        - total_minutes
+        """
+        required_cols = {"team"}
+        missing = required_cols - set(df_raw.columns)
+        if missing:
+            raise ValueError(f"Missing required columns: {missing}")
+
+        df = df_raw.copy()
+        df = df.replace({-1: np.nan})
+
+        # Filter by total_minutes only if both conditions are met:
+        # 1) minimal_minutes > 0
+        # 2) total_minutes column exists
+        if self.minimal_minutes > 0 and "total_minutes" in df.columns:
+            df = df[df["total_minutes"] >= self.minimal_minutes]
+
+        if len(df) < 5:
+            raise Exception("Not enough teams to plot / rank.")
+
+        return df
+
+    def to_data_point(self) -> data_point.Team:
+        """
+        Convert the current single-row dataframe into a Team data point.
+
+        Assumes self.df has already been filtered down to one team.
+        """
+        if len(self.df) != 1:
+            raise ValueError("TeamStats.to_data_point expects self.df filtered to one row.")
+
+        id_val = self.df.index[0]
+        df = self.df.reset_index(drop=True)
+
+        name = df.loc[0, "team"]
+        minutes_played = df.loc[0, "total_minutes"] if "total_minutes" in df.columns else None
+
+        drop_cols = ["team"]
+        if "total_minutes" in df.columns:
+            drop_cols.append("total_minutes")
+
+        df_metrics = df.drop(columns=drop_cols, errors="ignore")
+        ser_metrics = df_metrics.squeeze()
+
+        return self.data_point_class(
+            id=id_val,
+            name=name,
+            minutes_played=minutes_played,
+            ser_metrics=ser_metrics,
+            relevant_metrics=self.metrics,
+        )
+
+    def to_data_point_by_team(self, team_name: str) -> data_point.Team:
+        """
+        Return a Team data point for a selected team name without mutating self.df.
+        """
+        df_one = self.df[self.df["team"] == team_name].copy()
+
+        if df_one.empty:
+            raise ValueError(f"Team '{team_name}' not found in dataset.")
+
+        id_val = df_one.index[0]
+        df_one.reset_index(drop=True, inplace=True)
+
+        name = df_one.loc[0, "team"]
+        minutes_played = (
+            df_one.loc[0, "total_minutes"] if "total_minutes" in df_one.columns else None
+        )
+
+        drop_cols = ["team"]
+        if "total_minutes" in df_one.columns:
+            drop_cols.append("total_minutes")
+
+        df_metrics = df_one.drop(columns=drop_cols, errors="ignore")
+        ser_metrics = df_metrics.squeeze()
+
+        return self.data_point_class(
+            id=id_val,
+            name=name,
+            minutes_played=minutes_played,
+            ser_metrics=ser_metrics,
+            relevant_metrics=self.metrics,
+        )

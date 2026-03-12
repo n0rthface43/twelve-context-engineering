@@ -1,31 +1,30 @@
 import streamlit as st
 import plotly.graph_objects as go
-import plotly.express as px
 import numpy as np
-import pandas as pd
 
+from typing import Union
 
 from utils.sentences import format_metric
-from classes.data_point import Player, Country, Person
-from classes.data_source import PlayerStats, CountryStats, PersonStat
-from typing import Union
+from classes.data_point import Player, Country, Person, Team
+from classes.data_source import PlayerStats, CountryStats, PersonStat, TeamStats
 
 
 def hex_to_rgb(hex_color: str) -> tuple:
+    """Convert hex color string to RGB tuple."""
     hex_color = hex_color.lstrip("#")
     if len(hex_color) == 3:
         hex_color = hex_color * 2
     return int(hex_color[0:2], 16), int(hex_color[2:4], 16), int(hex_color[4:6], 16)
 
 
-def rgb_to_color(rgb_color: tuple, opacity=1):
+def rgb_to_color(rgb_color: tuple, opacity: float = 1):
+    """Convert RGB tuple to rgba() string."""
     return f"rgba{(*rgb_color, opacity)}"
 
 
-def tick_text_color(color, text, alpha=1.0):
-    # color: hexadecimal
-    # alpha: transparency value between 0 and 1 (default is 1.0, fully opaque)
-    s = (
+def tick_text_color(color: str, text: str, alpha: float = 1.0) -> str:
+    """Return colored HTML span for axis tick labels."""
+    return (
         "<span style='color:rgba("
         + str(int(color[1:3], 16))
         + ","
@@ -38,58 +37,43 @@ def tick_text_color(color, text, alpha=1.0):
         + str(text)
         + "</span>"
     )
-    return s
 
 
 class Visual:
-    # Can't use streamlit options due to report generation
-    dark_green = hex_to_rgb(
-        "#002c1c"
-    )  # hex_to_rgb(st.get_option("theme.secondaryBackgroundColor"))
+    """Base class for Plotly visuals used in the app."""
+
+    dark_green = hex_to_rgb("#002c1c")
     medium_green = hex_to_rgb("#003821")
-    bright_green = hex_to_rgb(
-        "#00A938"
-    )  # hex_to_rgb(st.get_option("theme.primaryColor"))
+    bright_green = hex_to_rgb("#00A938")
     bright_orange = hex_to_rgb("#ff4b00")
     bright_yellow = hex_to_rgb("#ffcc00")
     bright_blue = hex_to_rgb("#0095FF")
-    white = hex_to_rgb("#ffffff")  # hex_to_rgb(st.get_option("theme.backgroundColor"))
+    white = hex_to_rgb("#ffffff")
     gray = hex_to_rgb("#808080")
     black = hex_to_rgb("#000000")
     light_gray = hex_to_rgb("#d3d3d3")
     table_green = hex_to_rgb("#009940")
     table_red = hex_to_rgb("#FF4B00")
 
-    def __init__(self, pdf=False, plot_type="scout"):
+    def __init__(self, pdf: bool = False, plot_type: str = "scout"):
         self.pdf = pdf
-        if pdf:
-            self.font_size_multiplier = 1.4
-        else:
-            self.font_size_multiplier = 1.0
+        self.font_size_multiplier = 1.4 if pdf else 1.0
+
         self.fig = go.Figure()
         self._setup_styles()
         self.plot_type = plot_type
 
         if plot_type == "scout":
-            self.annotation_text = (
-                "<span style=''>{metric_name}: {data:.2f} per 90</span>"
-            )
+            self.annotation_text = "<span style=''>{metric_name}: {data:.2f} per 90</span>"
         else:
-            # self.annotation_text = "<span style=''>{metric_name}: {data:.0f}/66</span>"  # TODO: this text will not automatically update!
             self.annotation_text = "<span style=''>{metric_name}: {data:.2f}</span>"
 
-    def show(self):
-        st.plotly_chart(
-            self.fig,
-            config={"displayModeBar": False},
-            height=500,
-            use_container_width=True,
-        )
-
     def _setup_styles(self):
+        """Apply shared layout styles."""
         side_margin = 60
         top_margin = 75
         pad = 16
+
         self.fig.update_layout(
             autosize=True,
             height=500,
@@ -109,7 +93,7 @@ class Visual:
                 xanchor="center",
                 y=-0.2,
                 yanchor="bottom",
-                valign="middle",  # Align the text to the middle of the legend
+                valign="middle",
             ),
             xaxis=dict(
                 tickfont={
@@ -120,7 +104,8 @@ class Visual:
             ),
         )
 
-    def add_title(self, title, subtitle):
+    def add_title(self, title: str, subtitle: str):
+        """Add chart title and subtitle."""
         self.title = title
         self.subtitle = subtitle
         self.fig.update_layout(
@@ -138,7 +123,8 @@ class Visual:
             },
         )
 
-    def add_low_center_annotation(self, text):
+    def add_low_center_annotation(self, text: str):
+        """Add annotation centered below the chart."""
         self.fig.add_annotation(
             xref="paper",
             yref="paper",
@@ -154,6 +140,7 @@ class Visual:
         )
 
     def show(self):
+        """Render Plotly chart in Streamlit."""
         st.plotly_chart(
             self.fig,
             config={"displayModeBar": False},
@@ -162,30 +149,33 @@ class Visual:
         )
 
     def close(self):
+        """Placeholder for compatibility."""
         pass
 
 
 class DistributionPlot(Visual):
+    """Distribution plot used for players, teams, and countries."""
+
     def __init__(self, columns, labels=None, *args, **kwargs):
         self.empty = True
         self.columns = columns
-        self.marker_color = (
-            c for c in [Visual.white, Visual.bright_yellow, Visual.bright_blue]
-        )
+        self.marker_color = (c for c in [Visual.white, Visual.bright_yellow, Visual.bright_blue])
         self.marker_shape = (s for s in ["square", "hexagon", "diamond"])
         super().__init__(*args, **kwargs)
+
         if labels is not None:
             self._setup_axes(labels)
         else:
             self._setup_axes()
 
-    def _setup_axes(self, labels=["Worse", "Average", "Better"]):
+    def _setup_axes(self, labels=("Worse", "Average", "Better")):
+        """Set x/y axes for distribution plot."""
         self.fig.update_xaxes(
             range=[-4, 4],
             fixedrange=True,
             tickmode="array",
             tickvals=[-3, 0, 3],
-            ticktext=labels,
+            ticktext=list(labels),
         )
         self.fig.update_yaxes(
             showticklabels=False,
@@ -194,19 +184,35 @@ class DistributionPlot(Visual):
             zerolinecolor=rgb_to_color(self.medium_green),
         )
 
-        # Add a vertical line at x=0
         self.fig.add_shape(
             type="line",
-            x0=0, y0=0, x1=0, y1=len(self.columns),
+            x0=0,
+            y0=0,
+            x1=0,
+            y1=len(self.columns),
             line=dict(color="gray", width=1, dash="dot"),
         )
 
-    def add_group_data(self, df_plot, plots, names, legend, hover="", hover_string=""):
+    def add_group_data(self, df_plot, plots, names, legend, hover=""):
+        """
+        Add all group points as faint markers.
+        Hover shows name, raw value, and rank.
+        """
+        group_size = len(df_plot)
 
         for i, col in enumerate(self.columns):
+            hovertext = [
+                f"{name}<br>Value: {value:.2f}<br>Rank: {int(rank)}/{group_size}"
+                for name, value, rank in zip(
+                    names,
+                    df_plot[col].tolist(),
+                    df_plot[col + hover].tolist(),
+                )
+            ]
+
             self.fig.add_trace(
                 go.Scatter(
-                    x=df_plot[col + plots].tolist(), 
+                    x=df_plot[col + plots].tolist(),
                     y=list(np.ones(len(df_plot[col + plots])) * i),
                     mode="markers",
                     marker={
@@ -215,29 +221,35 @@ class DistributionPlot(Visual):
                         "line_width": 1.5,
                         "line_color": rgb_to_color(self.bright_green),
                     },
-                    hovertemplate="%{text}<br>" + hover_string + "<extra></extra>",
+                    hovertext=hovertext,
+                    hovertemplate="%{hovertext}<extra></extra>",
                     text=names,
-                    customdata=df_plot[col + hover].tolist(),
                     showlegend=False,
                 )
             )
-            
 
-    def add_data_point(
-        self, ser_plot, plots, name, hover="", hover_string="", text=None
-    ):
+    def add_data_point(self, ser_plot, plots, name, hover="", text=None, n_group=None):
+        """
+        Add one focal point with distinct marker style.
+        Hover shows name, raw value, and rank.
+        """
         if text is None:
             text = [name]
         elif isinstance(text, str):
             text = [text]
+
         legend = True
         color = next(self.marker_color)
         marker = next(self.marker_shape)
 
         for i, col in enumerate(self.columns):
-            temp_hover_string = hover_string
-
             metric_name = format_metric(col)
+
+            rank_val = int(ser_plot[col + hover])
+            if n_group is not None:
+                hovertext = [f"{name}<br>Value: {ser_plot[col]:.2f}<br>Rank: {rank_val}/{n_group}"]
+            else:
+                hovertext = [f"{name}<br>Value: {ser_plot[col]:.2f}<br>Rank: {rank_val}"]
 
             self.fig.add_trace(
                 go.Scatter(
@@ -251,9 +263,9 @@ class DistributionPlot(Visual):
                         "line_width": 1.5,
                         "line_color": rgb_to_color(color),
                     },
-                    hovertemplate="%{text}<br>" + temp_hover_string + "<extra></extra>",
+                    hovertext=hovertext,
+                    hovertemplate="%{hovertext}<extra></extra>",
                     text=text,
-                    customdata=[ser_plot[col + hover]],
                     name=name,
                     showlegend=legend,
                 )
@@ -263,14 +275,7 @@ class DistributionPlot(Visual):
             self.fig.add_annotation(
                 x=0,
                 y=i + 0.4,
-                text=self.annotation_text.format(
-                    metric_name=metric_name,
-                    data=(
-                        ser_plot[col]
-                        # if self.plot_type == "scout"
-                        # else ser_plot[col + hover]
-                    ),
-                ),
+                text=self.annotation_text.format(metric_name=metric_name, data=ser_plot[col]),
                 showarrow=False,
                 font={
                     "color": rgb_to_color(self.white),
@@ -279,62 +284,31 @@ class DistributionPlot(Visual):
                 },
             )
 
-
-    def add_player(self, player: Union[Player, Country], n_group, metrics):
-
-        # # Make list of all metrics with _Z and _Rank added at end
-        metrics_Z = [metric + "_Z" for metric in metrics]
-        metrics_Ranks = [metric + "_Ranks" for metric in metrics]
-
-        # Determine the appropriate attributes for player or country
-        if isinstance(player, Player):
+    def add_player(self, player: Union[Player, Country, Team], n_group: int, metrics):
+        """Add the focal player/team/country point."""
+        if isinstance(player, (Player, Country, Team)):
             ser_plot = player.ser_metrics
             name = player.name
-        elif isinstance(player, Country):  # Adjust this based on your class structure
-            ser_plot = (
-                player.ser_metrics
-            )  # Assuming countries have a similar metric structure
-            name = player.name
         else:
-            raise TypeError("Invalid player type: expected Player or Country")
+            raise TypeError("Invalid type: expected Player, Country, or Team")
 
         self.add_data_point(
             ser_plot=ser_plot,
             plots="_Z",
             name=name,
             hover="_Ranks",
-            hover_string="Rank: %{customdata}/" + str(n_group),
+            n_group=n_group,
         )
 
-    # def add_players(self, players: PlayerStats, metrics):
-
-    #     # Make list of all metrics with _Z and _Rank added at end
-    #     metrics_Z = [metric + "_Z" for metric in metrics]
-    #     metrics_Ranks = [metric + "_Ranks" for metric in metrics]
-
-    #     self.add_group_data(
-    #         df_plot=players.df,
-    #         plots="_Z",
-    #         names=players.df["player_name"],
-    #         hover="_Ranks",
-    #         hover_string="Rank: %{customdata}/" + str(len(players.df)),
-    #         legend=f"Other players  ",  # space at end is important
-    #     )
-
-    def add_players(self, players: Union[PlayerStats, CountryStats], metrics):
-
-        # Make list of all metrics with _Z and _Rank added at end
-        metrics_Z = [metric + "_Z" for metric in metrics]
-        metrics_Ranks = [metric + "_Ranks" for metric in metrics]
-
+    def add_players(self, players: Union[PlayerStats, CountryStats, TeamStats], metrics):
+        """Add the background group distribution."""
         if isinstance(players, PlayerStats):
             self.add_group_data(
                 df_plot=players.df,
                 plots="_Z",
                 names=players.df["player_name"],
                 hover="_Ranks",
-                hover_string="Rank: %{customdata}/" + str(len(players.df)),
-                legend=f"Other players  ",  # space at end is important
+                legend="Other players  ",
             )
         elif isinstance(players, CountryStats):
             self.add_group_data(
@@ -342,45 +316,44 @@ class DistributionPlot(Visual):
                 plots="_Z",
                 names=players.df["country"],
                 hover="_Ranks",
-                hover_string="Rank: %{customdata}/" + str(len(players.df)),
-                legend=f"Other countries  ",  # space at end is important
+                legend="Other countries  ",
+            )
+        elif isinstance(players, TeamStats):
+            self.add_group_data(
+                df_plot=players.df,
+                plots="_Z",
+                names=players.df["team"],
+                hover="_Ranks",
+                legend="Other teams  ",
             )
         else:
-            raise TypeError("Invalid player type: expected Player or Country")
+            raise TypeError("Invalid type: expected PlayerStats, CountryStats, or TeamStats")
 
-    # def add_title_from_player(self, player: Player):
-    #     self.player = player
-
-    #     title = f"Evaluation of {player.name}?"
-    #     subtitle = f"Based on {player.minutes_played} minutes played"
-
-    #     self.add_title(title, subtitle)
-
-    def add_title_from_player(self, player: Union[Player, Country]):
+    def add_title_from_player(self, player: Union[Player, Country, Team]):
+        """Set title/subtitle from a datapoint."""
         self.player = player
-
         title = f"Evaluation of {player.name}?"
-        if isinstance(player, Player):
-            subtitle = f"Based on {player.minutes_played} minutes played"
+
+        if isinstance(player, (Player, Team)):
+            if getattr(player, "minutes_played", None) is not None:
+                subtitle = f"Based on {player.minutes_played} minutes played"
+            else:
+                subtitle = "Based on the available dataset"
         elif isinstance(player, Country):
-            subtitle = f"Based on questions answered in the World Values Survey"
+            subtitle = "Based on questions answered in the World Values Survey"
         else:
-            raise TypeError("Invalid player type: expected Player or Country")
+            raise TypeError("Invalid type: expected Player, Country, or Team")
 
         self.add_title(title, subtitle)
 
 
-# ---------------------------------------------------------------------------------------------------------------------------------
-# ---------------------------------------------------------------------------------------------------------------------------------
-
-
 class DistributionPlotPersonality(Visual):
+    """Distribution plot for personality test page."""
+
     def __init__(self, columns, *args, **kwargs):
         self.empty = True
         self.columns = columns
-        self.marker_color = (
-            c for c in [Visual.white, Visual.bright_yellow, Visual.bright_blue]
-        )
+        self.marker_color = (c for c in [Visual.white, Visual.bright_yellow, Visual.bright_blue])
         self.marker_shape = (s for s in ["square", "hexagon", "diamond"])
         super().__init__(*args, **kwargs)
         self._setup_axes()
@@ -400,50 +373,57 @@ class DistributionPlotPersonality(Visual):
             zerolinecolor=rgb_to_color(self.medium_green),
         )
 
-    def add_group_data(self, df_plot, plots, names, legend, hover="", hover_string=""):
-        showlegend = True
+    def add_group_data(self, df_plot, plots, names, legend, hover=""):
+        """Add all group points with hover showing value and rank."""
+        group_size = len(df_plot)
 
         for i, col in enumerate(self.columns):
-            temp_hover_string = hover_string
-
-            metric_name = format_metric(col)
-
-            temp_df = pd.DataFrame(df_plot[col + hover])
-            temp_df["name"] = metric_name
+            hovertext = [
+                f"{name}<br>Value: {value:.2f}<br>Rank: {int(rank)}/{group_size}"
+                for name, value, rank in zip(
+                    names,
+                    df_plot[col].tolist(),
+                    df_plot[col + hover].tolist(),
+                )
+            ]
 
             self.fig.add_trace(
                 go.Scatter(
-                    x=df_plot[col + plots],
-                    y=np.ones(len(df_plot)) * i,
+                    x=df_plot[col + plots].tolist(),
+                    y=list(np.ones(len(df_plot[col + plots])) * i),
                     mode="markers",
                     marker={
-                        "color": rgb_to_color(self.bright_green, opacity=0.2),
+                        "color": rgb_to_color(self.dark_green, opacity=0.2),
                         "size": 10,
+                        "line_width": 1.5,
+                        "line_color": rgb_to_color(self.bright_green),
                     },
-                    hovertemplate="%{text}<br>" + temp_hover_string + "<extra></extra>",
+                    hovertext=hovertext,
+                    hovertemplate="%{hovertext}<extra></extra>",
                     text=names,
-                    customdata=round(df_plot[col + hover]),
-                    name=legend,
-                    showlegend=showlegend,
+                    showlegend=False,
                 )
             )
-            showlegend = False
 
-    def add_data_point(
-        self, ser_plot, plots, name, hover="", hover_string="", text=None
-    ):
+    def add_data_point(self, ser_plot, plots, name, hover="", text=None, n_group=None):
+        """Add one focal personality point."""
         if text is None:
             text = [name]
         elif isinstance(text, str):
             text = [text]
+
         legend = True
         color = next(self.marker_color)
         marker = next(self.marker_shape)
 
         for i, col in enumerate(self.columns):
-            temp_hover_string = hover_string
-
             metric_name = format_metric(col)
+
+            rank_val = int(ser_plot[col + hover])
+            if n_group is not None:
+                hovertext = [f"{name}<br>Value: {ser_plot[col]:.2f}<br>Rank: {rank_val}/{n_group}"]
+            else:
+                hovertext = [f"{name}<br>Value: {ser_plot[col]:.2f}<br>Rank: {rank_val}"]
 
             self.fig.add_trace(
                 go.Scatter(
@@ -457,9 +437,9 @@ class DistributionPlotPersonality(Visual):
                         "line_width": 1.5,
                         "line_color": rgb_to_color(color),
                     },
-                    hovertemplate="%{text}<br>" + temp_hover_string + "<extra></extra>",
+                    hovertext=hovertext,
+                    hovertemplate="%{hovertext}<extra></extra>",
                     text=text,
-                    customdata=[round(ser_plot[col + hover])],
                     name=name,
                     showlegend=legend,
                 )
@@ -479,87 +459,28 @@ class DistributionPlotPersonality(Visual):
             )
 
     def add_person(self, person: Person, n_group, metrics):
-        # Make list of all metrics with _Z and _Rank added at end
-        metrics_Z = [metric + "_Z" for metric in metrics]
-        metrics_Ranks = [metric + "_Ranks" for metric in metrics]
-
+        """Add focal person."""
         self.add_data_point(
             ser_plot=person.ser_metrics,
             plots="_Z",
             name=person.name,
             hover="_Ranks",
-            hover_string="Rank: %{customdata}/" + str(n_group),
+            n_group=n_group,
         )
 
     def add_persons(self, persons: PersonStat, metrics):
-
-        # Make list of all metrics with _Z and _Rank added at end
-        metrics_Z = [metric + "_Z" for metric in metrics]
-        metrics_Ranks = [metric + "_Ranks" for metric in metrics]
-
+        """Add all persons."""
         self.add_group_data(
             df_plot=persons.df,
             plots="_Z",
             names=persons.df["name"],
             hover="_Ranks",
-            hover_string="Rank: %{customdata}/" + str(len(persons.df)),
-            legend=f"Other persons  ",
+            legend="Other persons  ",
         )
 
     def add_title_from_person(self, person: Person):
+        """Set title/subtitle for personality plot."""
         self.person = person
         title = f"Evaluation of {person.name}"
-        subtitle = f"Based on Big Five scores"
+        subtitle = "Based on Big Five scores"
         self.add_title(title, subtitle)
-
-
-"""class ViolinPlot(Visual):
-    def violin(data, point_data):
-        # Create a figure object
-        fig = go.Figure()
-
-        # Labels for the columnshover
-        labels = ['extraversion', 'neuroticism', 'agreeableness', 'conscientiousness', 'openness']
-
-        # Loop through each label to add a violin plot trace
-        for label in labels:
-            fig.add_trace(go.Violin(
-                x=df_plot[label],  # Use x for the data
-                name=label,      # Label each violin plot correctly
-                box_visible=True,
-                meanline_visible=True,
-                line_color='black',  # Color of the violin outline
-                fillcolor='rgba(0,100,200,0.3)',  # Color of the violin fill
-                opacity=0.6,
-                orientation='h'  # Set orientation to horizontal
-            )
-        )
-        for label, value in point_data.items():
-            fig.add_trace(
-                go.Scatter(x=[value], y=[label], mode='markers', marker=dict(color='red', size=8, symbol='cross'), name=f'{label} Candidate Point'))
-
-        # Update layout for better visualization
-        fig.update_layout(
-            title='Distribution of Personality Traits',
-            xaxis_title='Score',  
-            yaxis_title='Trait',
-            xaxis=dict(range=[0, 40]),
-            violinmode='overlay', 
-            showlegend=True)
-
-        # Display the plot in Streamlit
-        st.plotly_chart(fig)
-
-
-    def radarPlot(Visual):
-        # Data import
-        data_r = data_p.to_list()  
-        labels = ['Extraversion', 'Neuroticism', 'Agreeableness', 'Conscientiousness', 'Openness']
-        df = pd.DataFrame({'data': data_r,'label': labels})
-    
-        # Create the radar plot
-        fig = px.line_polar(df, r='data', theta='label', line_close=True, markers=True)
-        fig.update_layout(polar=dict(radialaxis=dict(visible=True,range=[0, 40])),showlegend=True, title= 'Candidate profile')
-        fig.update_traces(fill='toself', marker=dict(size=5))
-        # Display the plot in Streamlit
-        st.plotly_chart(fig)"""

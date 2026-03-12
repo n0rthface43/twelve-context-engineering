@@ -54,3 +54,15 @@ class Person(Stat):
         self.id = id
         self.name = name
         self.ser_metrics = ser_metrics
+
+
+class Team(Stat):
+    """
+    Represents a single team data point for the build-up dataset.
+    """
+    def __init__(self, id, name, ser_metrics, relevant_metrics, minutes_played=None):
+        self.id = id
+        self.name = name
+        self.minutes_played = minutes_played
+        self.ser_metrics = ser_metrics
+        self.relevant_metrics = relevant_metrics

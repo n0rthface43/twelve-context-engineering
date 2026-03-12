@@ -72,6 +72,8 @@ def add_page_selector():
     st.page_link("pages/wvs_chat.py", label="World Value Survey")
     st.page_link("pages/personality_test.py", label="Personality Test")
     st.page_link("pages/own_page.py", label="Your Own Page")
+    st.page_link("pages/build-up-analyst.py", label="Build-Up Analyst")
+    st.page_link("pages/team_build_up_analyst.py", label="Team Build-up Analyst")
 
     # st.image("data/ressources/img/TwelveEdu.png")
 
